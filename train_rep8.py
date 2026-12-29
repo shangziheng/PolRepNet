@@ -1,17 +1,3 @@
-# -*- coding: utf-8 -*-
-"""
-在单个域上训练 PolRepNet-2（base_ch=8, rep_scale=8, patch=128, batch_size=4）。
-
-训练主循环、损失、优化器与调度器全部来自 trainer.Trainer；本脚本只注入模型的
-两个超参（base_ch / rep_scale）与 ckpt 落点，故与默认配方相比只有 patch 大小不同。
-
-数据：pt_llcp_iap_p128 / pt_laser_iap_p128（已离线施加 IAP 的 uint8 补丁包）
-输出：best_model_4ch_rep8_<域>.pth + _rep8_<域>.log + _rep8_summary.json
-
-用法:
-    python train_rep8.py              # LLCP -> LASER 顺序跑
-    python train_rep8.py llcp         # 只跑 LLCP
-"""
 import os
 import sys
 import json
@@ -28,15 +14,15 @@ if sys.platform == "win32":
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 
-import trainer as T                                        # noqa: E402
-from trainer import Trainer                                # noqa: E402
+import trainer as T
+from trainer import Trainer
 
 REP_SCALE = 8
 BASE_CH = 8
-CROP = 128         # 仅用于日志记录；真正的 patch 大小来自 .pt 数据
+CROP = 128
 STRIDE = 128
 EPOCHS = 200
-BATCH = 4          # 训练循环内固定为 4
+BATCH = 4
 
 DOMAINS = {
     "llcp": dict(root=os.path.join(BASE, "pt_llcp_iap_p128"),
@@ -47,23 +33,19 @@ DOMAINS = {
                   tag="LASER"),
 }
 
-# --------------------------------------------------------------------------
-# 注入 base_ch / rep_scale：替换 trainer 模块里的模型构造符号
-# --------------------------------------------------------------------------
-_ORIG_MODEL = T.PolRepNet
+_OrigLPDFlash = T.LPDFlash
 
 
-def _polrepnet_rep8(*args, **kwargs):
+def _LPDFlash_rep8(*args, **kwargs):
     kwargs["base_ch"] = BASE_CH
     kwargs["rep_scale"] = REP_SCALE
-    return _ORIG_MODEL(*args, **kwargs)
+    return _OrigLPDFlash(*args, **kwargs)
 
 
-T.PolRepNet = _polrepnet_rep8
+T.LPDFlash = _LPDFlash_rep8
 
 
 class _Tee:
-    """把 stdout 同时写到控制台与日志文件。"""
 
     def __init__(self, path):
         self.f = open(path, "w", encoding="utf-8", buffering=1)
@@ -78,19 +60,18 @@ class _Tee:
 
 
 class TrainerRep8(Trainer):
-    """只改动 ckpt 落点的 Trainer。"""
 
     def __init__(self, *args, ckpt, **kwargs):
         super().__init__(*args, **kwargs)
         self.model_path = ckpt
         n_tr = sum(p.numel() for p in self.model.parameters())
         n_inf = None
-        try:                       # 训练期参数量 / 融合后推理参数量
+        try:
             n_inf = sum(p.numel() for p in self.model.slim().parameters())
         except Exception as e:
             print(f"[WARN] slim() 统计失败: {e}")
         ds = self.train_dataset
-        sample = ds[0][0]        # 实际取出的 patch，用于打印 patch 大小
+        sample = ds[0][0]
         print(f"[REP8] base_ch={BASE_CH} rep_scale={REP_SCALE} batch={BATCH}  "
               f"log 记 crop={CROP} stride={STRIDE}")
         print(f"[REP8] 实际 patch {tuple(sample.shape)} × "

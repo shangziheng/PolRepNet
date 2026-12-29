@@ -1,18 +1,3 @@
-# -*- coding: utf-8 -*-
-"""单分支消融模型 PolRepNet-1：只保留 polar_branch，S0 由四方向均值反推。
-
-双分支里 s0_branch 细化灰度强度（1ch->1ch），polar_branch 去噪四方向偏振（4ch->4ch）。
-而 S0 = (I0+I45+I90+I135)/4 本身就能从 polar_branch 的 4 通道算出，因此用本模型检验
-s0_branch 的贡献：pred_s0 = clamp(mean(pred_4ch))，损失、优化器与数据管线完全不动，
-唯一变量是"有没有那条 1 通道的 S0 分支"。
-
-参数量（base_ch=8, rep_scale=4, num_blocks=[4]*6）：
-  双分支   训练 2,765,457 (2.7655 M)   推理 294,993 (0.2950 M)
-  单分支   训练 2,367,500 (2.3675 M)   推理 258,412 (0.2584 M)   ← 去掉 s0 分支
-
-用法:
-    python _model_single_branch.py        # 自检：前向形状 + slim 一致性 + 参数量 + 损失兼容
-"""
 import os
 import sys
 
@@ -28,21 +13,14 @@ if sys.platform == "win32":
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 
-from polrepnet import (PolRepNet, PolRepNetSlim,      # noqa: E402
+from LPDFlash import (LPDFlash, LPDFlashSlim,
                       PolarBranchMultiScale)
 
-NUM_BLOCKS_BASE = [4, 4, 4, 4, 4, 4]               # 与双分支 polar_branch 相同
-NUM_BLOCKS_WIDE = [5, 5, 5, 5, 5, 5]               # 容量对齐档
+NUM_BLOCKS_BASE = [4, 4, 4, 4, 4, 4]
+NUM_BLOCKS_WIDE = [5, 5, 5, 5, 5, 5]
 
 
 class SingleBranch(nn.Module):
-    """只有 polar_branch 的单分支模型。接口与 PolRepNet 一致（返回 2 元组），
-    因此 PolarizationLoss / Trainer 无需任何改动。
-
-    forward(x) -> (s0_out, polar_out)
-        polar_out = x + polar_branch(x)          # 与双分支同式，不 clamp
-        s0_out    = clamp(mean(polar_out), 0, 1) # 双分支的 s0_out 同样有界
-    """
 
     def __init__(self, in_chans_polar=4, base_ch=8, rep_scale=4,
                  num_blocks=None, use_4ch_input=True, use_12ch_input=False,
@@ -63,7 +41,6 @@ class SingleBranch(nn.Module):
             num_blocks=self.num_blocks,
         )
 
-    # 与 PolRepNet 相同的 IAP（训练时 iap_enabled=False，数据已离线 IAP）
     def apply_iap_stable(self, s0_rgb, C, safety_margin):
         luminance = s0_rgb.mean(dim=1, keepdim=True)
         mean = luminance.mean(dim=(2, 3), keepdim=True)
@@ -101,12 +78,7 @@ class SingleBranch(nn.Module):
         return s0_out, polar_out
 
     def slim(self):
-        """融合为推理版：复用 PolRepNet.slim() 的 BN 折叠，只取偏振段。
-
-        注意：PolRepNet 的 polar_branch 固定 4 块/阶段，容量档要先给 proxy 换一个
-        同 num_blocks 的 polar_branch，否则 5 块/阶段的权重灌不进 4 块/阶段的槽里。
-        """
-        proxy = PolRepNet(base_ch=self.base_ch, rep_scale=self.rep_scale,
+        proxy = LPDFlash(base_ch=self.base_ch, rep_scale=self.rep_scale,
                          in_chans_s0=1, in_chans_polar=4,
                          use_4ch_input=self.use_4ch_input,
                          use_12ch_input=self.use_12ch_input,
@@ -114,7 +86,6 @@ class SingleBranch(nn.Module):
         proxy.polar_branch = PolarBranchMultiScale(
             in_ch=4, out_ch=4, base_ch=self.base_ch, rep_scale=self.rep_scale,
             num_blocks=self.num_blocks)
-        # 只灌 polar 权重；proxy 的 s0_branch 保持随机，稍后整个丢弃
         proxy.polar_branch.load_state_dict(self.polar_branch.state_dict())
         full = proxy.slim()
 
@@ -138,17 +109,14 @@ class SingleBranch(nn.Module):
 
 
 def _make_slim_class():
-    """构造 SingleBranchSlim：继承 PolRepNetSlim，构造后删掉 s0_* 子模块，
-    forward 只跑偏振路径，键名与 PolRepNetSlim 的 polar_ 段完全一致。"""
 
-    class _Slim(PolRepNetSlim):
+    class _Slim(LPDFlashSlim):
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
             for name in [k for k in list(self._modules) if k.startswith("s0_")]:
                 delattr(self, name)
 
         def forward(self, x):
-            # ---- 输入切分（同 PolRepNetSlim）----
             if self.use_4ch_input:
                 B = x.shape[0]
                 polar = x
@@ -172,7 +140,6 @@ def _make_slim_class():
             else:
                 raise ValueError("单分支消融只支持 4ch/12ch")
 
-            # ---- 偏振路径（同 PolRepNetSlim）----
             e0 = polar
             for block in self.polar_enc0:
                 e0 = block(e0)
@@ -203,7 +170,6 @@ def _make_slim_class():
     return _Slim
 
 
-# SingleBranch.slim() 里引用的名字，延迟构造以避免类定义顺序问题
 SingleBranchSlim = _make_slim_class()
 
 
@@ -219,11 +185,11 @@ def param_report():
         n_inf = sum(p.numel() for p in m.slim().parameters())
         print(f"[{tag}] num_blocks={nb}  训练 {n_tr:,} ({n_tr/1e6:.4f} M)  "
               f"融合后推理 {n_inf:,} ({n_inf/1e6:.4f} M)")
-    dual = PolRepNet(base_ch=8, rep_scale=4, in_chans_s0=1, in_chans_polar=4,
+    dual = LPDFlash(base_ch=8, rep_scale=4, in_chans_s0=1, in_chans_polar=4,
                     use_4ch_input=True, use_12ch_input=False, iap_enabled=False)
     n_tr = sum(p.numel() for p in dual.parameters())
     n_inf = sum(p.numel() for p in dual.slim().parameters())
-    print(f"[dual    ] 双分支 PolRepNet-2  训练 {n_tr:,} ({n_tr/1e6:.4f} M)  "
+    print(f"[dual    ] 基线双分支          训练 {n_tr:,} ({n_tr/1e6:.4f} M)  "
           f"融合后推理 {n_inf:,} ({n_inf/1e6:.4f} M)")
 
 
@@ -237,7 +203,6 @@ def selfcheck():
         s0, pol = m(x)
     print(f"   输入 {tuple(x.shape)} -> s0 {tuple(s0.shape)}  polar {tuple(pol.shape)}")
     assert s0.shape == (2, 1, 64, 64) and pol.shape == (2, 4, 64, 64)
-    # s0 是有意 clamp 过的（双分支的 s0_out 同样有界），polar_out 不 clamp
     ref = pol.mean(1, keepdim=True).clamp(0.0, 1.0)
     d = (s0 - ref).abs().max().item()
     print(f"   s0 == clamp(mean(polar)) ? max|差| = {d:.3e}  {'OK' if d < 1e-6 else '!!'}")
@@ -264,7 +229,7 @@ def selfcheck():
     print("\n== [3] 参数量 ==")
     param_report()
 
-    print("\n== [4] 与 PolarizationLoss 的兼容性 ==")
+    print("\n== [4] 与基线 PolarizationLoss 的兼容性 ==")
     from trainer import PolarizationLoss
     crit = PolarizationLoss()
     tgt = torch.rand(2, 4, 64, 64)
@@ -272,14 +237,15 @@ def selfcheck():
         loss, d_ = crit(m2(x), tgt)
     print(f"   loss 可算: total={loss.item():.4f}  " +
           " ".join(f"{k}={v:.4f}" for k, v in d_.items()))
-    print(f"   s0_loss 用 mean(pred_4ch) 对 mean(target_4ch)，单分支下仍然自洽")
+    print(f"   s0_loss 用的是 mean(pred_4ch) 对 mean(target_4ch) —— "
+          f"单分支下这仍然自洽")
 
     print("\n== [5] slim 后的子模块（应只剩 polar_*） ==")
     ks = sorted(set(k.split('.')[0] for k in slim.state_dict()))
     print("   ", ks)
 
-    print("\n== [6] 键名与 PolRepNetSlim 的 polar 段一致（评测脚本可直接用） ==")
-    full = PolRepNetSlim(in_chans_polar=4, base_ch=8, num_blocks=NUM_BLOCKS_BASE,
+    print("\n== [6] 键名与 LPDFlashSlim 的 polar 段一致（评测脚本可直接用） ==")
+    full = LPDFlashSlim(in_chans_polar=4, base_ch=8, num_blocks=NUM_BLOCKS_BASE,
                         use_4ch_input=True, use_12ch_input=False,
                         iap_enabled=False)
     fk = set(k for k in full.state_dict() if k.startswith("polar_"))

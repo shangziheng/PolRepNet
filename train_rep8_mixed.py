@@ -1,13 +1,3 @@
-# -*- coding: utf-8 -*-
-r"""在混合集上训练同一个网络（双分支、patch=128、batch=4、200 epoch）。
-
-复用 train_rep8 的全部训练机制，只往它的 DOMAINS 里追加一个 mixed 档：超参、
-日志格式与 ckpt 命名与单域训练完全相同，唯一差别是数据集。
-
-数据: pt_mixed_iap_p128（由 preprocess_rep8_p128_mixed.py 生成，300/50/50，已离线 IAP）
-输出: best_model_4ch_rep8_mixed.pth + _rep8_mixed.log + _rep8_mixed_summary.json
-用法: python train_rep8_mixed.py
-"""
 import os
 import sys
 import json
@@ -24,8 +14,8 @@ if sys.platform == "win32":
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 
-import train_rep8 as R                                     # noqa: E402
-from train_rep8 import run, DOMAINS                        # noqa: E402
+import train_rep8 as R
+from train_rep8 import run, DOMAINS
 
 ROOT = os.path.join(BASE, "pt_mixed_iap_p128")
 DOMAINS["mixed"] = dict(root=ROOT,
@@ -34,7 +24,6 @@ DOMAINS["mixed"] = dict(root=ROOT,
 
 
 def preflight():
-    """训练前检查数据目录与 patch 大小。"""
     if not os.path.isdir(ROOT):
         raise SystemExit(f"[FAIL] 缺数据目录 {ROOT}，先跑 preprocess_rep8_p128_mixed.py")
     fs = sorted(glob.glob(os.path.join(ROOT, "train", "*.pt")))
@@ -48,7 +37,6 @@ def preflight():
         raise SystemExit(f"[FAIL] crop={crop}，不是 128")
     if not d.get("iap"):
         raise SystemExit("[FAIL] 数据不是离线 IAP 的，训练口径会错")
-    # 混合集应是两域之和：LLCP 180 + LASER 120 = 300
     n_llc = len([f for f in fs if os.path.basename(f).startswith("llc_")])
     n_las = len([f for f in fs if os.path.basename(f).startswith("las_")])
     print(f"[PRE] 其中 llc_ {n_llc} + las_ {n_las} = {n_llc + n_las}")

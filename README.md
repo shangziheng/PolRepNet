@@ -1,10 +1,9 @@
-[README.md](https://github.com/user-attachments/files/33756175/README.md)
 # PolRepNet
 
 Reference implementation of **PolRepNet**, the polarization representation network introduced in
 
 > Z. Shang, J. Han, X. Hao, et al., *Dual-mode passive-active polarimetric imaging with a unified
-> blind restoration method*, **Optics Letters** (2026), under review.
+> blind restoration method*, **Optics Letters** (2026), in press.
 
 PolRepNet restores polarization images from the four directional intensity measurements
 ($I_0, I_{45}, I_{90}, I_{135}$). It jointly recovers the total intensity $S_0$ and the four
@@ -16,6 +15,24 @@ trained on the mixed data replaces the two domain-specific models.
 **What is in this repository.** The model, the training/evaluation pipeline, the offline
 preprocessing, the trained weights used in the paper, and the single-branch ablation.
 
+## Highlights
+
+- **Multi-branch reparameterized convolution (MBRConv).** Every convolution is built from
+  parallel $1\times1$, $3\times3$, $5\times5$, $1\times3$ and $3\times1$ branches plus
+  BatchNorm. Training uses all branches (`rep_scale` scales their width); `slim()` fuses them
+  into one equivalent plain convolution, so the deployed network is independent of `rep_scale`.
+- **Dual-branch decoupled U-Net.** An $S_0$ branch and a polarimetric branch share the same
+  three-stage encoder–decoder topology but are optimized separately, and both predict residuals.
+  DoLP/AoP are computed analytically, not learned.
+- **Intensity Adaptive Preprocessing (IAP).** An offline, per-sample luminance alignment with a
+  single gain shared by the four directions, so DoLP/AoP are preserved exactly. No trainable
+  parameter, identical in training and inference.
+
+| Model | Branches | `rep_scale` | Training params | Fused inference params |
+|---|---|---|---|---|
+| PolRepNet-1 (single-branch ablation) | 1 | 4 | 2.3675 M | 0.2584 M |
+| **PolRepNet-2 (dual-branch, used in the paper)** | 2 | **8** | **5.5294 M** | **0.2950 M** |
+| PolRepNet-2, `rep_scale=4` reference | 2 | 4 | 2.7655 M | 0.2950 M |
 
 ## Install
 
@@ -55,51 +72,36 @@ python train_rep8.py llcp                 # passive-only model
 python train_rep8.py laser                # active-only model
 python train_rep8_mixed.py                # mixed-domain model
 
-# 3) evaluation (test.py builds the rep_scale=8 network by default; _eval_rep8.py also
-#    prints the reference numbers of the paper tables)
+# 3) evaluation (test.py builds a rep_scale=4 network, so use _eval_rep8.py for these weights)
 python _eval_rep8.py checkpoints/best_model_4ch_rep8_mixed.pth llcp 8
 ```
 
 Training recipe: AdamW (lr 1e-4, weight decay 1e-4), cosine annealing, batch size 4, 200 epochs,
 `base_ch=8`, `rep_scale=8`, IAP applied offline (`iap_enabled=False`).
 
-A one-minute inference check (`--slim` also fuses the branches and reports the
-inference-time size, i.e. 5.53 M -> 0.30 M):
+A one-minute inference check:
 
 ```bash
-python demo.py --ckpt checkpoints/best_model_4ch_rep8_mixed.pth --slim
+python demo.py --ckpt checkpoints/best_model_4ch_rep8_mixed.pth
 ```
 
-## Pretrained weights
-
-The three checkpoints (22 MB each, 63 MB in total) are distributed outside this
-repository, since a single upload here is limited to 25 MB:
-
-> **Baidu Netdisk:** https://pan.baidu.com/s/1VN4W_B-yEAnikmDlgkCLsQ?pwd=oloe  access code: `oloe`
-
-Unzip them into `checkpoints/` at the repository root — `demo.py`, `test.py` and
-`_eval_rep8.py` read them from there by default:
+## Pretrained weights (`checkpoints/`)
 
 | File | Model | Domain |
 |---|---|---|
-| `checkpoints/best_model_4ch_rep8_llcp.pth` | PolRepNet-2, dual branch, `rep_scale=8` | passive (LLCP) |
-| `checkpoints/best_model_4ch_rep8_laser.pth` | PolRepNet-2, dual branch, `rep_scale=8` | active (LASER) |
-| `checkpoints/best_model_4ch_rep8_mixed.pth` | PolRepNet-2, dual branch, `rep_scale=8` | mixed (one model for both) |
-
-All three store the training-time state dict (parallel branches, not yet fused):
-build the model with the matching `rep_scale` / `base_ch`, load with
-`strict=True`, then call `slim()`. Every number in the paper comes from these
-three files.
+| `best_model_4ch_rep8_llcp.pth` | PolRepNet-2, dual branch, `rep_scale=8` | passive (LLCP) |
+| `best_model_4ch_rep8_laser.pth` | PolRepNet-2, dual branch, `rep_scale=8` | active (LASER) |
+| `best_model_4ch_rep8_mixed.pth` | PolRepNet-2, dual branch, `rep_scale=8` | mixed (one model for both) |
 
 ## Repository layout
 
 ```text
-polrepnet.py                model: MBRConv1/3/5, FST/FSTR, the two branches, slim()
+LPDFlash.py                 model: MBRConv1/3/5, FST/FSTR, the two branches, slim()
 trainer.py                  training loop, polarization loss, dataset
 train_rep8.py               PolRepNet-2 training (per domain)
 train_rep8_mixed.py         mixed-domain training
 _eval_rep8.py               evaluation for rep_scale=8 checkpoints
-test.py                     evaluation utilities and main entry (set REP_SCALE there)
+test.py                     evaluation utilities and main entry (rep_scale=4)
 preprocess_to_pt.py         base offline preprocessing (IAP + patching)
 preprocess_separate_to_pt.py / preprocess_mixed_to_pt.py
                             per-domain and mixed wrappers
@@ -113,8 +115,7 @@ demo.py                     minimal inference example
 ```
 
 All paths are relative to the repository root; edit the configuration block at the top of the
-preprocessing scripts to point at your local data. `checkpoints/` is not part of this archive —
-see *Pretrained weights* above.
+preprocessing scripts to point at your local data.
 
 ## Related work by the authors
 

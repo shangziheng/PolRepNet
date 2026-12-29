@@ -1,11 +1,3 @@
-"""
-生成两份不混合的 IAP .pt 训练集（用于与混合训练对比）:
-    pt_llcp_iap/   <- llcp_gray (train180 / val30 / test30)
-    pt_laser_iap/  <- laser     (train120 / val20 / test20)
-
-处理与 preprocess_mixed_to_pt.py 完全一致: 中心裁剪1024 -> IAP -> 256补丁(stride256) -> patch4ch .pt
-运行: python preprocess_separate_to_pt.py
-"""
 import os
 import math
 import cv2
@@ -13,9 +5,7 @@ import torch
 import numpy as np
 from tqdm import tqdm
 
-# ==================== 配置 ====================
 BASE = os.path.dirname(os.path.abspath(__file__))
-# 每份数据集: (源根, 输出目录, 图像扩展名)
 DATASETS = [
     (os.path.join(BASE, 'llcp_gray'), os.path.join(BASE, 'pt_llcp_iap'), '.png'),
     (os.path.join(BASE, 'laser'),     os.path.join(BASE, 'pt_laser_iap'), '.bmp'),
@@ -27,7 +17,6 @@ CROP_SIZE = 256
 STRIDE = 256
 SPLITS = ['train', 'val', 'test']
 ANGLES = ['0', '45', '90', '135']
-# =============================================
 
 
 def load_4ch(folder_path, ext):
