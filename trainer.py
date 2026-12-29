@@ -51,13 +51,13 @@ class BranchDataset(Dataset):
 
         if self.use_pt:
             self.sample_files = self._find_pt_files()
-            print(f"[SingleBranch] 使用 .pt 文件，找到 {len(self.sample_files)} 个样本")
+            print(f"[Dataset] 使用 .pt 文件，找到 {len(self.sample_files)} 个样本")
         else:
             self.sample_folders = self._find_valid_sample_folders()
-            print(f"[SingleBranch] 使用原始图片，找到 {len(self.sample_folders)} 个样本")
+            print(f"[Dataset] 使用原始图片，找到 {len(self.sample_folders)} 个样本")
 
         if self.normalize_brightness:
-            print(f"[SingleBranch] 启用输入亮度归一化（仅S0彩色通道），目标亮度 = {self.target_brightness}")
+            print(f"[Dataset] 启用输入亮度归一化（仅S0彩色通道），目标亮度 = {self.target_brightness}")
 
         if self.do_crop:
             self.num_crops_per_image = self._calculate_num_crops()

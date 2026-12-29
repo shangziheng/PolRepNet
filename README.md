@@ -13,7 +13,7 @@ both the passive low-light (LLCP) and the active laser (LASER) regime, and a sin
 trained on the mixed data replaces the two domain-specific models.
 
 **What is in this repository.** The model, the training/evaluation pipeline, the offline
-preprocessing, the trained weights used in the paper, and the single-branch ablation.
+preprocessing, and the trained weights used in the paper.
 
 ## Highlights
 
@@ -28,11 +28,10 @@ preprocessing, the trained weights used in the paper, and the single-branch abla
   single gain shared by the four directions, so DoLP/AoP are preserved exactly. No trainable
   parameter, identical in training and inference.
 
-| Model | Branches | `rep_scale` | Training params | Fused inference params |
-|---|---|---|---|---|
-| PolRepNet-1 (single-branch ablation) | 1 | 4 | 2.3675 M | 0.2584 M |
-| **PolRepNet-2 (dual-branch, used in the paper)** | 2 | **8** | **5.5294 M** | **0.2950 M** |
-| PolRepNet-2, `rep_scale=4` reference | 2 | 4 | 2.7655 M | 0.2950 M |
+| Model | `rep_scale` | Training params | Fused inference params |
+|---|---|---|---|
+| **PolRepNet-2 (used in the paper)** | **8** | **5.5294 M** | **0.2950 M** |
+| PolRepNet-2, `rep_scale=4` reference | 4 | 2.7655 M | 0.2950 M |
 
 ## Install
 
@@ -109,8 +108,6 @@ preprocess_rep8_p128.py / preprocess_rep8_p128_mixed.py
                             the 128-pixel patch pipeline used in the paper
 convert_llcp_to_gray.py     LLCP -> grayscale conversion
 split_merge_datasets.py     build the mixed-domain dataset
-_model_single_branch.py     PolRepNet-1 backbone (single-branch ablation)
-_train_single.py            single- vs dual-branch ablation driver
 demo.py                     minimal inference example
 ```
 
