@@ -6,7 +6,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 import kornia
-from LPDFlash import LPDFlash
+from polrepnet import PolRepNet
 import os
 import math
 import random
@@ -413,15 +413,15 @@ class Trainer:
         self.freeze_branch = freeze_branch
 
         if channels == '4ch':
-            self.model = LPDFlash(in_chans_s0=1, in_chans_polar=4,
+            self.model = PolRepNet(in_chans_s0=1, in_chans_polar=4,
                                   use_4ch_input=True, use_12ch_input=False,
                                   iap_enabled=iap_enabled).to(self.device)
-            print("[INFO] 使用 LPDFlash (灰度偏振双分支去噪网络，4通道输入)")
+            print("[INFO] 使用 PolRepNet (灰度偏振双分支去噪网络，4通道输入)")
             print("[INFO] 分支1: S0灰度图像 (1通道)")
             print("[INFO] 分支2: 灰度偏振图像 (4通道)")
         else:
-            self.model = LPDFlash(iap_enabled=iap_enabled).to(self.device)
-            print("[INFO] 使用 LPDFlash (彩色偏振双分支去噪网络，12通道输入)")
+            self.model = PolRepNet(iap_enabled=iap_enabled).to(self.device)
+            print("[INFO] 使用 PolRepNet (彩色偏振双分支去噪网络，12通道输入)")
             print("[INFO] 分支1: S0彩色图像 (3通道)")
             print("[INFO] 分支2: 灰度偏振图像 (4通道)")
 

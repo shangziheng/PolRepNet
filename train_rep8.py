@@ -33,16 +33,16 @@ DOMAINS = {
                   tag="LASER"),
 }
 
-_OrigLPDFlash = T.LPDFlash
+_OrigPolRepNet = T.PolRepNet
 
 
-def _LPDFlash_rep8(*args, **kwargs):
+def _PolRepNet_rep8(*args, **kwargs):
     kwargs["base_ch"] = BASE_CH
     kwargs["rep_scale"] = REP_SCALE
-    return _OrigLPDFlash(*args, **kwargs)
+    return _OrigPolRepNet(*args, **kwargs)
 
 
-T.LPDFlash = _LPDFlash_rep8
+T.PolRepNet = _PolRepNet_rep8
 
 
 class _Tee:

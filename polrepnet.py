@@ -1,20 +1,9 @@
-"""PolRepNet 模型定义：MBRConv 可重参数化卷积 + 双分支多级 U-Net。
-
-训练时每个卷积由 1x1 / 3x3 / 5x5 / 1x3 / 3x1 分支并联（宽度由 rep_scale 控制），
-推理时 slim() 把全部分支与 BN 折叠成单个等效卷积，故部署侧与 rep_scale 无关。
-
-    PolRepNet       训练形态（多分支），forward 返回 (s0_out, polar_out)
-    PolRepNetSlim   推理形态（已融合），接口与 PolRepNet 相同
-"""
-import math
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import math
 
-# ================== MBRConv 可重参数化卷积 ==================
 class MBRConv5(nn.Module):
-    """5x5 多分支可重参数化卷积"""
     def __init__(self, in_channels, out_channels, rep_scale=4):
         super(MBRConv5, self).__init__()
         self.in_channels = in_channels
@@ -44,7 +33,6 @@ class MBRConv5(nn.Module):
         return out
 
     def slim(self):
-        """推理时融合为单个5x5卷积"""
         conv_weight = self.conv.weight
         conv_bias = self.conv.bias
         conv1_weight = F.pad(self.conv1.weight, (2, 2, 2, 2))
@@ -56,7 +44,6 @@ class MBRConv5(nn.Module):
         conv_crossh_weight = F.pad(self.conv_crossh.weight, (2, 2, 1, 1))
         conv_crossh_bias = self.conv_crossh.bias
 
-        # BN融合
         bn = self.conv_bn[0]
         k = 1 / (bn.running_var + bn.eps) ** .5
         b = -bn.running_mean / (bn.running_var + bn.eps) ** .5
@@ -117,7 +104,6 @@ class MBRConv5(nn.Module):
         return weight, bias
 
 class MBRConv3(nn.Module):
-    """3x3 多分支可重参数化卷积"""
     def __init__(self, in_channels, out_channels, rep_scale=4):
         super(MBRConv3, self).__init__()
         self.in_channels = in_channels
@@ -146,7 +132,6 @@ class MBRConv3(nn.Module):
         return out
 
     def slim(self):
-        """推理时融合为单个3x3卷积"""
         conv_weight = self.conv.weight
         conv_bias = self.conv.bias
         conv1_weight = F.pad(self.conv1.weight, (1, 1, 1, 1))
@@ -156,7 +141,6 @@ class MBRConv3(nn.Module):
         conv_crossv_weight = F.pad(self.conv_crossv.weight, (0, 0, 1, 1))
         conv_crossv_bias = self.conv_crossv.bias
 
-        # BN融合
         bn = self.conv_bn[0]
         k = 1 / torch.sqrt(bn.running_var + bn.eps)
         conv_bn_weight = self.conv.weight * k.unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
@@ -202,7 +186,6 @@ class MBRConv3(nn.Module):
         return weight, bias
 
 class MBRConv1(nn.Module):
-    """1x1 多分支可重参数化卷积"""
     def __init__(self, in_channels, out_channels, rep_scale=4):
         super(MBRConv1, self).__init__()
         self.in_channels = in_channels
@@ -220,7 +203,6 @@ class MBRConv1(nn.Module):
         return out
 
     def slim(self):
-        """推理时融合为单个1x1卷积"""
         conv_weight = self.conv.weight
         conv_bias = self.conv.bias
 
@@ -242,9 +224,7 @@ class MBRConv1(nn.Module):
         return weight, bias
 
 
-# ================== FST 特征自变换模块 ==================
 class FST(nn.Module):
-    """Feature Self-Transformation (训练版)"""
     def __init__(self, block, channels):
         super(FST, self).__init__()
         self.block = block
@@ -257,7 +237,6 @@ class FST(nn.Module):
         return self.weight1 * x1 * self.weight2 + self.bias
 
 class FSTS(nn.Module):
-    """Feature Self-Transformation (推理版，融合后)"""
     def __init__(self, block, channels):
         super(FSTS, self).__init__()
         self.block = block
@@ -270,7 +249,6 @@ class FSTS(nn.Module):
         return self.weight1 * x1 * self.weight2 + self.bias
 
 class FSTR(nn.Module):
-    """Feature Self-Transformation with Residual (训练版，带残差连接)"""
     def __init__(self, block, channels):
         super(FSTR, self).__init__()
         self.block = block
@@ -280,10 +258,9 @@ class FSTR(nn.Module):
 
     def forward(self, x):
         x1 = self.block(x)
-        return x + self.weight1 * x1 * self.weight2 + self.bias  # 残差连接
+        return x + self.weight1 * x1 * self.weight2 + self.bias
 
 class FSTRS(nn.Module):
-    """Feature Self-Transformation with Residual (推理版，带残差连接)"""
     def __init__(self, block, channels):
         super(FSTRS, self).__init__()
         self.block = block
@@ -293,12 +270,10 @@ class FSTRS(nn.Module):
 
     def forward(self, x):
         x1 = self.block(x)
-        return x + self.weight1 * x1 * self.weight2 + self.bias  # 残差连接
+        return x + self.weight1 * x1 * self.weight2 + self.bias
 
 
-# ================== 下采样/上采样模块 ==================
 class Downsample(nn.Module):
-    """下采样模块 - 步长2的卷积 + 平均池化"""
     def __init__(self, in_ch, out_ch, rep_scale=4):
         super().__init__()
         self.conv = MBRConv3(in_ch, out_ch, rep_scale=rep_scale)
@@ -311,7 +286,6 @@ class Downsample(nn.Module):
         return self.conv.slim()
 
 class Upsample(nn.Module):
-    """上采样模块 - 双线性插值 + 卷积"""
     def __init__(self, in_ch, out_ch, rep_scale=4):
         super().__init__()
         self.up = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False)
@@ -324,18 +298,11 @@ class Upsample(nn.Module):
         return self.conv.slim()
 
 
-# ================== S0 分支 (多级U-Net) ==================
 class S0BranchMultiScale(nn.Module):
-    """
-    S0分支 - 多级U-Net结构，skip connection带通道注意力
-    分辨率: H×W → H/2×W/2 → H/4×W/4
-    通道: base_ch → 2× → 4× → 2× → base_ch
-    """
     def __init__(self, in_ch=3, out_ch=3, base_ch=8, rep_scale=4):
         super().__init__()
         self.base_ch = base_ch
 
-        # Encoder
         self.enc0 = FST(
             nn.Sequential(
                 MBRConv5(in_ch, base_ch, rep_scale=rep_scale),
@@ -346,7 +313,6 @@ class S0BranchMultiScale(nn.Module):
         self.enc1 = Downsample(base_ch, base_ch * 2, rep_scale)
         self.enc2 = Downsample(base_ch * 2, base_ch * 4, rep_scale)
 
-        # Bottleneck
         self.bottleneck = FST(
             nn.Sequential(
                 MBRConv3(base_ch * 4, base_ch * 4, rep_scale=rep_scale),
@@ -356,7 +322,6 @@ class S0BranchMultiScale(nn.Module):
             base_ch * 4
         )
 
-        # Skip connection 通道注意力
         self.skip_att2 = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             MBRConv1(base_ch * 2, base_ch * 2, rep_scale=rep_scale),
@@ -368,65 +333,45 @@ class S0BranchMultiScale(nn.Module):
             nn.Sigmoid()
         )
 
-        # Decoder
         self.dec2 = Upsample(base_ch * 4, base_ch * 2, rep_scale)
         self.dec1 = Upsample(base_ch * 2, base_ch, rep_scale)
 
-        # Skip connections
         self.skip2 = MBRConv3(base_ch * 4, base_ch * 2, rep_scale)
         self.skip1 = MBRConv3(base_ch * 2, base_ch, rep_scale)
 
-        # Output tail
         self.tail = MBRConv3(base_ch, out_ch, rep_scale)
 
     def forward(self, x):
-        # Encoder
-        e0 = self.enc0(x)          # [B, base_ch, H, W]
-        e1 = self.enc1(e0)         # [B, 2×ch, H/2, W/2]
-        e2 = self.enc2(e1)         # [B, 4×ch, H/4, W/4]
+        e0 = self.enc0(x)
+        e1 = self.enc1(e0)
+        e2 = self.enc2(e1)
 
-        # Bottleneck
-        b = self.bottleneck(e2)    # [B, 4×ch, H/4, W/4]
+        b = self.bottleneck(e2)
 
-        # Decoder with skip connections (带注意力)
-        d2 = self.dec2(b)          # [B, 2×ch, H/2, W/2]
-        e1_att = e1 * self.skip_att2(e1)  # encoder特征加权
+        d2 = self.dec2(b)
+        e1_att = e1 * self.skip_att2(e1)
         d2 = self.skip2(torch.cat([d2, e1_att], dim=1))
 
-        d1 = self.dec1(d2)         # [B, base_ch, H, W]
-        e0_att = e0 * self.skip_att1(e0)  # encoder特征加权
+        d1 = self.dec1(d2)
+        e0_att = e0 * self.skip_att1(e0)
         d1 = self.skip1(torch.cat([d1, e0_att], dim=1))
 
-        # Output
         out = self.tail(d1)
         return out
 
 
-# ================== 偏振分支 (多级U-Net) ==================
 class PolarBranchMultiScale(nn.Module):
-    """
-    偏振分支 - 多级U-Net结构，支持每个阶段堆叠多个FST块
-    分辨率: H×W → H/2×W/2 → H/4×W/4
-    通道: base_ch → 2× → 4× → 2× → base_ch
-    激活函数: SiLU (Swish) - 平滑非线性，梯度更稳定
-    残差连接: 除enc0首个块外，所有FST块都带残差连接
-    """
     def __init__(self, in_ch=4, out_ch=4, base_ch=8, rep_scale=4,
-                 num_blocks=None):  # [enc0, enc1, enc2, bottleneck, dec2, dec1]
+                 num_blocks=None):
         super().__init__()
         self.base_ch = base_ch
         if num_blocks is None:
             num_blocks = [4, 4, 4, 4, 4, 4]
         self.num_blocks = num_blocks
 
-        # ============ Encoder ============
-        # enc0: 输入 in_ch -> base_ch，堆叠 num_blocks[0] 个块
-        # 第一个块通道变换(in_ch->base_ch)，不能用残差
-        # 后续块通道不变，使用FSTR带残差
         self.enc0 = nn.ModuleList()
         for i in range(num_blocks[0]):
             if i == 0:
-                # 第一个块：通道变换，无残差
                 self.enc0.append(FST(
                     nn.Sequential(
                         MBRConv5(in_ch, base_ch, rep_scale=rep_scale),
@@ -435,7 +380,6 @@ class PolarBranchMultiScale(nn.Module):
                     base_ch
                 ))
             else:
-                # 后续块：通道不变，带残差
                 self.enc0.append(FSTR(
                     nn.Sequential(
                         MBRConv5(base_ch, base_ch, rep_scale=rep_scale),
@@ -445,7 +389,6 @@ class PolarBranchMultiScale(nn.Module):
                 ))
 
         self.enc1 = Downsample(base_ch, base_ch * 2, rep_scale)
-        # enc1 后续堆叠 num_blocks[1] 个 FSTR (通道 base_ch*2，带残差)
         self.enc1_blocks = nn.ModuleList([
             FSTR(
                 nn.Sequential(
@@ -467,7 +410,6 @@ class PolarBranchMultiScale(nn.Module):
             ) for _ in range(num_blocks[2])
         ])
 
-        # ============ Bottleneck ============
         self.bottleneck_blocks = nn.ModuleList()
         for i in range(num_blocks[3]):
             self.bottleneck_blocks.append(FSTR(
@@ -479,7 +421,6 @@ class PolarBranchMultiScale(nn.Module):
                 base_ch*4
             ))
 
-        # ============ Skip connection 通道注意力 ============
         self.skip_att2 = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             MBRConv1(base_ch * 2, base_ch * 2, rep_scale=rep_scale),
@@ -491,7 +432,6 @@ class PolarBranchMultiScale(nn.Module):
             nn.Sigmoid()
         )
 
-        # ============ Decoder ============
         self.dec2 = Upsample(base_ch * 4, base_ch * 2, rep_scale)
         self.dec2_blocks = nn.ModuleList([
             FSTR(
@@ -514,42 +454,35 @@ class PolarBranchMultiScale(nn.Module):
             ) for _ in range(num_blocks[5])
         ])
 
-        # Skip connections（无注意力）
         self.skip2 = MBRConv3(base_ch * 4, base_ch * 2, rep_scale)
         self.skip1 = MBRConv3(base_ch * 2, base_ch, rep_scale)
 
-        # Output tail
         self.tail = MBRConv3(base_ch, out_ch, rep_scale)
 
     def forward(self, x):
-        # ============ Encoder ============
-        # enc0 堆叠
         e0 = x
         for block in self.enc0:
             e0 = block(e0)
-        # e0 shape: [B, base_ch, H, W]
 
-        e1 = self.enc1(e0)   # [B, 2*base_ch, H/2, W/2]
+        e1 = self.enc1(e0)
         for block in self.enc1_blocks:
             e1 = block(e1)
 
-        e2 = self.enc2(e1)   # [B, 4*base_ch, H/4, W/4]
+        e2 = self.enc2(e1)
         for block in self.enc2_blocks:
             e2 = block(e2)
 
-        # ============ Bottleneck ============
         b = e2
         for block in self.bottleneck_blocks:
             b = block(b)
 
-        # ============ Decoder ============
-        d2 = self.dec2(b)    # [B, 2*base_ch, H/2, W/2]
+        d2 = self.dec2(b)
         e1_att = e1 * self.skip_att2(e1)
         d2 = self.skip2(torch.cat([d2, e1_att], dim=1))
         for block in self.dec2_blocks:
             d2 = block(d2)
 
-        d1 = self.dec1(d2)   # [B, base_ch, H, W]
+        d1 = self.dec1(d2)
         e0_att = e0 * self.skip_att1(e0)
         d1 = self.skip1(torch.cat([d1, e0_att], dim=1))
         for block in self.dec1_blocks:
@@ -559,7 +492,6 @@ class PolarBranchMultiScale(nn.Module):
         return out
 
 
-# ================== 主模型（训练形态） ==================
 class PolRepNet(nn.Module):
     def __init__(self, in_chans_s0=3, in_chans_polar=4,
                  base_ch=8, rep_scale=4,
@@ -575,18 +507,15 @@ class PolRepNet(nn.Module):
         self.use_12ch_input = use_12ch_input
         self.use_4ch_input = use_4ch_input
 
-        # iap 参数
         self.iap_enabled = iap_enabled
         self.iap_C = iap_C
         self.iap_safety_margin = iap_safety_margin
         self.iap_eps = iap_eps
         self.iap_k = iap_k
 
-        # 分支冻结标志
         self.freeze_s0 = False
         self.freeze_polar = False
 
-        # S0 增强分支
         self.s0_branch = S0BranchMultiScale(
             in_ch=in_chans_s0,
             out_ch=in_chans_s0,
@@ -594,7 +523,6 @@ class PolRepNet(nn.Module):
             rep_scale=rep_scale
         )
 
-        # 偏振去噪分支
         self.polar_branch = PolarBranchMultiScale(
             in_ch=in_chans_polar,
             out_ch=in_chans_polar,
@@ -602,43 +530,24 @@ class PolRepNet(nn.Module):
             rep_scale=rep_scale
         )
 
-    # ================================================================
-    # IAP：按图像亮度自适应缩放，四方向共用同一增益（保持 DoLP/AoP）
-    # ================================================================
     def apply_iap_stable(self, s0_rgb, C, safety_margin):
-        """
-        IAP 预处理：使用 均值 + k*标准差 代替分位数（抗噪）
-        """
-        luminance = s0_rgb.mean(dim=1, keepdim=True)  # [B, 1, H, W]
+        luminance = s0_rgb.mean(dim=1, keepdim=True)
 
-        # 计算稳定阈值 v
-        mean = luminance.mean(dim=(2, 3), keepdim=True)  # [B, 1, 1, 1]
-        std = luminance.std(dim=(2, 3), keepdim=True)    # [B, 1, 1, 1]
+        mean = luminance.mean(dim=(2, 3), keepdim=True)
+        std = luminance.std(dim=(2, 3), keepdim=True)
 
         v = mean + self.iap_k * std
         v = torch.clamp(v, min=self.iap_eps)
 
-        # 计算 gamma
         target_max = C * safety_margin
         gamma = target_max / v
 
-        # 应用缩放
         s0_norm = torch.clamp(s0_rgb * gamma, 0.0, 1.0)
 
         return s0_norm, gamma
 
-    # ================================================================
-    # 分支冻结 / 前向 / 输出 / 融合 / 参数量统计
-    # ================================================================
 
     def set_freeze(self, branch=None):
-        """
-        设置分支冻结模式
-        Args:
-            branch: 's0' - 冻结S0分支
-                   'polar' - 冻结偏振分支
-                   None - 解冻所有
-        """
         self.freeze_s0 = (branch == 's0')
         self.freeze_polar = (branch == 'polar')
 
@@ -658,18 +567,14 @@ class PolRepNet(nn.Module):
             print("[MODEL] 所有分支已解冻")
 
     def forward(self, x):
-        # 分离输入
         if isinstance(x, tuple):
             s0, polar = x
         else:
             if self.use_4ch_input:
-                # ===== 4通道灰度偏振输入 (I0, I45, I90, I135) =====
                 B, C, H, W = x.shape
                 polar = x
-                # 灰度S0 = 四方向平均
-                s0 = x.mean(dim=1, keepdim=True)  # [B,1,H,W]
+                s0 = x.mean(dim=1, keepdim=True)
 
-                # ===== IAP 预处理 =====
                 if self.iap_enabled:
                     s0, gamma = self.apply_iap_stable(s0, self.iap_C,
                                                       self.iap_safety_margin)
@@ -678,16 +583,13 @@ class PolRepNet(nn.Module):
                 B, C, H, W = x.shape
                 data = x.view(B, 4, 3, H, W)
 
-                # ===== IAP 预处理 =====
                 if self.iap_enabled:
                     s0 = data.mean(dim=1)
                     s0, gamma = self.apply_iap_stable(s0, self.iap_C,
                                                       self.iap_safety_margin)
-                    # 直接在 data 上缩放，避免重复 view 操作
                     data = data * gamma.view(B, 1, 1, 1, 1)
                     data = torch.clamp(data, 0.0, 1.0)
 
-                # ===== 从 data 分 s0 和 polar（只做一次） =====
                 s0 = data.mean(dim=1)
                 rgb_weights = torch.tensor([0.299, 0.587, 0.114],
                                            device=x.device).view(1, 1, 3, 1, 1)
@@ -700,14 +602,12 @@ class PolRepNet(nn.Module):
                     s0, gamma = self.apply_iap_stable(s0, self.iap_C,
                                                       self.iap_safety_margin)
 
-        # S0 分支 (冻结时跳过计算)
         if self.freeze_s0:
             s0_out = s0
         else:
             s0_res = self.s0_branch(s0)
             s0_out = torch.clamp(s0 + s0_res, 0.0, 1.0)
 
-        # 偏振分支 (冻结时跳过计算)
         if self.freeze_polar:
             polar_out = polar
         else:
@@ -717,7 +617,6 @@ class PolRepNet(nn.Module):
         return s0_out, polar_out
 
     def get_final_output(self, branch1_out, branch2_out):
-        """从两个分支的输出计算 S0, DoLP, AoP"""
         s0 = branch1_out
         i0 = branch2_out[:, 0:1, :, :]
         i45 = branch2_out[:, 1:2, :, :]
@@ -738,7 +637,6 @@ class PolRepNet(nn.Module):
         }
 
     def slim(self):
-        """转换为推理时的轻量版本 (所有MBRConv融合为普通卷积)"""
         net_slim = PolRepNetSlim(
             in_chans_s0=self.s0_branch.enc0.block[0].conv.in_channels,
             in_chans_polar=self.polar_branch.enc0[0].block[0].conv.in_channels,
@@ -754,7 +652,6 @@ class PolRepNet(nn.Module):
         )
         weight_slim = net_slim.state_dict()
 
-        # ============ S0分支权重映射 (单FST块结构) ============
         weight_slim['s0_enc0.bias'] = self.s0_branch.enc0.bias.data
         weight_slim['s0_enc0.weight1'] = self.s0_branch.enc0.weight1.data
         weight_slim['s0_enc0.weight2'] = self.s0_branch.enc0.weight2.data
@@ -804,7 +701,6 @@ class PolRepNet(nn.Module):
         weight_slim['s0_tail.weight'] = w
         weight_slim['s0_tail.bias'] = b
 
-        # ============ 偏振分支权重映射 ============
         for i, fst_block in enumerate(self.polar_branch.enc0):
             weight_slim[f'polar_enc0.{i}.bias'] = fst_block.bias.data
             weight_slim[f'polar_enc0.{i}.weight1'] = fst_block.weight1.data
@@ -898,7 +794,6 @@ class PolRepNet(nn.Module):
         }
 
 
-# ================== 推理形态（已融合） ==================
 class PolRepNetSlim(nn.Module):
     def __init__(self, in_chans_s0=3, in_chans_polar=4, base_ch=8,
                  num_blocks=None, use_12ch_input=False, use_4ch_input=False,
@@ -909,14 +804,12 @@ class PolRepNetSlim(nn.Module):
         self.base_ch = base_ch
         self.use_12ch_input = use_12ch_input
         self.use_4ch_input = use_4ch_input
-        # iap 参数
         self.iap_enabled = iap_enabled
         self.iap_C = iap_C
         self.iap_safety_margin = iap_safety_margin
         self.iap_eps = iap_eps
         self.iap_k = iap_k
 
-        # ============ S0 分支（同 PolRepNet） ============
         self.s0_enc0 = FSTS(
             nn.Sequential(
                 nn.Conv2d(in_chans_s0, base_ch, 5, 1, 2),
@@ -967,7 +860,6 @@ class PolRepNetSlim(nn.Module):
 
         self.s0_tail = nn.Conv2d(base_ch, in_chans_s0, 3, 1, 1)
 
-        # ============ 偏振分支（同 PolRepNet） ============
         self.polar_enc0 = nn.ModuleList()
         for i in range(num_blocks[0]):
             if i == 0:
@@ -1069,9 +961,7 @@ class PolRepNetSlim(nn.Module):
 
         self.polar_tail = nn.Conv2d(base_ch, in_chans_polar, 3, 1, 1)
 
-    # ===== IAP 预处理（同主类） =====
     def apply_iap_stable(self, s0_rgb, C, safety_margin):
-        """同 PolRepNet.apply_iap_stable。"""
         luminance = s0_rgb.mean(dim=1, keepdim=True)
         mean = luminance.mean(dim=(2, 3), keepdim=True)
         std = luminance.std(dim=(2, 3), keepdim=True)
@@ -1087,10 +977,9 @@ class PolRepNetSlim(nn.Module):
             s0, polar = x
         else:
             if self.use_4ch_input:
-                # ===== 4通道灰度偏振输入 (I0, I45, I90, I135) =====
                 B, C, H, W = x.shape
                 polar = x
-                s0 = x.mean(dim=1, keepdim=True)  # [B,1,H,W] 灰度S0
+                s0 = x.mean(dim=1, keepdim=True)
 
                 if self.iap_enabled:
                     s0, gamma = self.apply_iap_stable(s0, self.iap_C,
@@ -1100,16 +989,13 @@ class PolRepNetSlim(nn.Module):
                 B, C, H, W = x.shape
                 data = x.view(B, 4, 3, H, W)
 
-                # IAP 预处理
                 if self.iap_enabled:
                     s0 = data.mean(dim=1)
                     s0, gamma = self.apply_iap_stable(s0, self.iap_C,
                                                       self.iap_safety_margin)
-                    # 直接在 data 上缩放，避免重复 view 操作
                     data = data * gamma.view(B, 1, 1, 1, 1)
                     data = torch.clamp(data, 0.0, 1.0)
 
-                # 从 data 分 s0 和 polar（只做一次）
                 s0 = data.mean(dim=1)
                 rgb_weights = torch.tensor([0.299, 0.587, 0.114], device=x.device).view(1, 1, 3, 1, 1)
                 polar = (data * rgb_weights).sum(dim=2)
@@ -1120,7 +1006,6 @@ class PolRepNetSlim(nn.Module):
                     s0, gamma = self.apply_iap_stable(s0, self.iap_C,
                                                       self.iap_safety_margin)
 
-        # ============ S0 分支 ============
         e0 = self.s0_enc0(s0)
         e1 = self.s0_enc1(e0)
         e2 = self.s0_enc2(e1)
@@ -1138,7 +1023,6 @@ class PolRepNetSlim(nn.Module):
         s0_out = s0 + self.s0_tail(d1)
         s0_out = torch.clamp(s0_out, 0.0, 1.0)
 
-        # ============ 偏振分支 ============
         e0 = polar
         for block in self.polar_enc0:
             e0 = block(e0)

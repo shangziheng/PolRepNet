@@ -7,7 +7,7 @@ import numpy as np
 from tqdm import tqdm
 import kornia
 import lpips
-from LPDFlash import LPDFlash
+from polrepnet import PolRepNet
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 
@@ -205,10 +205,11 @@ def main():
         return
 
     if CHANNELS == '4ch':
-        model_train = LPDFlash(base_ch=8, rep_scale=4, in_chans_s0=1, in_chans_polar=4,
-                               use_4ch_input=True, use_12ch_input=False)
+        model_train = PolRepNet(base_ch=8, rep_scale=4, in_chans_s0=1, in_chans_polar=4,
+                               use_4ch_input=True, use_12ch_input=False,
+                               iap_enabled=False)
     else:
-        model_train = LPDFlash(base_ch=8, rep_scale=4)
+        model_train = PolRepNet(base_ch=8, rep_scale=4, iap_enabled=False)
 
     state_dict = torch.load(MODEL_PATH, map_location=device)
     if all(k.startswith('module.') for k in state_dict.keys()):

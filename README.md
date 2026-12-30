@@ -95,7 +95,7 @@ python demo.py --ckpt checkpoints/best_model_4ch_rep8_mixed.pth
 ## Repository layout
 
 ```text
-LPDFlash.py                 model: MBRConv1/3/5, FST/FSTR, the two branches, slim()
+polrepnet.py                model: MBRConv1/3/5, FST/FSTR, the two branches, slim()
 trainer.py                  training loop, polarization loss, dataset
 train_rep8.py               PolRepNet-2 training (per domain)
 train_rep8_mixed.py         mixed-domain training
